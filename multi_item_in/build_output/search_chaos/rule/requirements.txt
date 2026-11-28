@@ -1,0 +1,6 @@
+PySide6
+pyautogui
+pydirectinput
+pyperclip
+cryptography
+pyinstaller
