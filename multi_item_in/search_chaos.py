@@ -55,7 +55,7 @@ ROOT = Path(__file__).resolve().parent
 APP_DIR = Path(sys.executable).resolve().parent if getattr(sys, "frozen", False) else ROOT
 CONFIG_PATH = APP_DIR / "config.json"
 LOG_SEPARATOR = "------------------------------------------------------------"
-LICENSE_PUBLIC_KEY_B64 = "gHKdQTMHcgClkUEvczJ8yhHg2aknbAhg-IZqWmbVF90"
+LICENSE_PUBLIC_KEY_B64 = "MWbkUm6uDkCOEIUDTnjKpQTPMZInm-1QE8zveY1KHAk"
 LICENSE_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "PoeHelperSearchChaos"
 LICENSE_PATH = LICENSE_DIR / "license.json"
 
