@@ -4,7 +4,7 @@ PoE 2 grid currency spammer
 1. Hover the first item and select the currency manually.
 2. Put the cursor over the FIRST item (top-left of the grid).
 3. Set COLUMNS and ROWS in config.json (or leave defaults).
-4. Press F6 to start or stop; F10 performs an emergency stop and exits.
+4. Press F4 to start or stop; F10 performs an emergency stop and exits.
 
 All settings live in config.json next to this script.
 Defaults are kept in code; values from config.json override them.
@@ -343,44 +343,98 @@ def read_item_text():
 
 
 def mask_to_regex(mask):
-    """Custom target masks: . and * = one arbitrary character; ? = any length.
-    All other characters (including parentheses, +, %, brackets) are literal.
-    """
+    """Translate custom masks: . = one character, * and ? = any length."""
     parts = []
-    for char in mask:
-        if char in (".", "*"):
+    index = 0
+    while index < len(mask):
+        negated_class = mask.startswith("^[", index)
+        class_start = index + 1 if negated_class else index
+        if class_start < len(mask) and mask[class_start] == "[":
+            class_end = mask.find("]", class_start + 1)
+            if class_end > class_start + 1:
+                characters = mask[class_start + 1:class_end]
+                class_parts = []
+                char_index = 0
+                while char_index < len(characters):
+                    if (
+                        char_index + 2 < len(characters)
+                        and characters[char_index + 1] == "-"
+                        and characters[char_index].isascii()
+                        and characters[char_index].isalnum()
+                        and characters[char_index + 2].isascii()
+                        and characters[char_index + 2].isalnum()
+                        and characters[char_index] <= characters[char_index + 2]
+                    ):
+                        class_parts.append(
+                            f"{re.escape(characters[char_index])}-"
+                            f"{re.escape(characters[char_index + 2])}"
+                        )
+                        char_index += 3
+                    else:
+                        class_parts.append(re.escape(characters[char_index]))
+                        char_index += 1
+                prefix = "^" if negated_class else ""
+                parts.append(f"[{prefix}{''.join(class_parts)}]")
+                index = class_end + 1
+                continue
+            if negated_class:
+                parts.append(re.escape("^"))
+                index += 1
+                continue
+        char = mask[index]
+        if char == ".":
             parts.append(".")
-        elif char == "?":
+        elif char in ("*", "?"):
             parts.append(".*")
         else:
             parts.append(re.escape(char))
+        index += 1
     return "".join(parts)
 
 
 def target_match_count(text, target):
-    comparisons = list(re.finditer(r"([<>])\s*([+-]?\d+(?:[.,]\d+)?)", target))
+    comparisons = list(re.finditer(r"([<>]=?)\s*([+-]?\d+(?:[.,]\d+)?)", target))
     if not comparisons:
-        if any(char in target for char in (".", "*", "?")):
+        if any(char in target for char in (".", "*", "?", "[")):
             return sum(1 for _ in re.finditer(mask_to_regex(target), text))
         return text.count(target)
 
     pattern_parts = []
+    comparison_groups = []
+    for comparison in comparisons:
+        if (
+            comparison_groups
+            and not target[comparison_groups[-1][-1].end():comparison.start()].strip()
+        ):
+            comparison_groups[-1].append(comparison)
+        else:
+            comparison_groups.append([comparison])
+
     thresholds = []
     cursor = 0
-    number_pattern = r"(?:[<>]\s*)?([+-]?\d+(?:[.,]\d+)?)(?![\d.,])"
-    for comparison in comparisons:
-        pattern_parts.append(mask_to_regex(target[cursor:comparison.start()]))
+    number_pattern = r"(?:[<>]=?\s*)?([+-]?\d+(?:[.,]\d+)?)(?![\d.,])"
+    for group in comparison_groups:
+        pattern_parts.append(mask_to_regex(target[cursor:group[0].start()]))
         pattern_parts.append(number_pattern)
-        thresholds.append((comparison.group(1), float(comparison.group(2).replace(",", "."))))
-        cursor = comparison.end()
+        thresholds.append([
+            (comparison.group(1), float(comparison.group(2).replace(",", ".")))
+            for comparison in group
+        ])
+        cursor = group[-1].end()
     pattern_parts.append(mask_to_regex(target[cursor:]))
 
     match_count = 0
     for match in re.finditer("".join(pattern_parts), text):
         values = [float(value.replace(",", ".")) for value in match.groups()]
         if all(
-            value > threshold if operator == ">" else value < threshold
-            for value, (operator, threshold) in zip(values, thresholds)
+            all(
+                value > threshold if operator == ">"
+                else value < threshold if operator == "<"
+                else value >= threshold if operator == ">="
+                else value <= threshold
+                for operator, threshold in bounds
+            )
+            for value, bounds in zip(values, thresholds)
         ):
             match_count += 1
     return match_count
@@ -586,10 +640,10 @@ def start():
             print(
                 f"Target requirement: {mode_text} {TARGET_REQUIRED} of {len(targets)}."
             )
-        print("Place the cursor over the TOP-LEFT item before pressing F6.")
+        print("Place the cursor over the TOP-LEFT item before pressing F4.")
 
         if stop_event.is_set():
-            print("Start cancelled by F6 stop request.")
+            print("Start cancelled by F4 stop request.")
             return
         running = True
 
@@ -648,17 +702,17 @@ def start():
         with state_lock:
             busy = False
 
-        print("Stopped. Press F6 to start again.")
+        print("Stopped. Press F4 to start again.")
 
 
 def toggle_start_stop():
-    """F6 toggles: reserve the worker slot immediately, or stop an active worker."""
+    """F4 toggles: reserve the worker slot immediately, or stop an active worker."""
     global running, busy
     with toggle_lock:
         if busy:
             stop()
             return
-        # Reserve the slot synchronously so a quick second F6 cannot race startup.
+        # Reserve the slot synchronously so a quick second F4 cannot race startup.
         with state_lock:
             busy = True
         stop_event.clear()
@@ -697,10 +751,10 @@ def main():
     else:
         mode_text = "exactly" if TARGET_EXACT else "at least"
         print(f"Target requirement: {mode_text} {TARGET_REQUIRED} of the loaded targets.")
-    print("F6 = start/stop toggle, F10 = emergency stop and exit.")
+    print("F4 = start/stop toggle, F10 = emergency stop and exit.")
     print("F10 is monitored directly through Windows API.")
 
-    keyboard.add_hotkey("f6", toggle_start_stop)
+    keyboard.add_hotkey("f4", toggle_start_stop)
 
     user32 = ctypes.windll.user32
     f10_vk = 0x79
